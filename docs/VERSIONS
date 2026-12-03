@@ -1,6 +1,10 @@
 RetroFOCAL version history
 ==========================
 
+Version 2.0.3 - 2026 December 3
+
+- fix several bugs that can occur in short programs
+
 Version 2.0.2 - 26 May 2026
 
 - applies RetroBASIC 3.0.2 fixes: malloc -> calloc for zero-init, variable default initialization
