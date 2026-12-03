@@ -346,7 +346,7 @@ static double string_to_number(const char *string)
 		char c = string[i];
 		int val = 0;
 		if (c == '-')
-			mantissa_sign = !mantissa_sign;
+			mantissa_sign = -mantissa_sign;
 		else if (c == '+')
 			mantissa_sign = 1;
 		else if (isalpha(c))
@@ -384,7 +384,7 @@ static double string_to_number(const char *string)
 		else if (isdigit(c))
 			val = (c - '0');
 		else if (c == '-')
-			exponent_sign = !exponent_sign;
+			exponent_sign = -exponent_sign;
 		else if (c == '+')
 			exponent_sign = 1;
 		else {
@@ -768,11 +768,19 @@ static void print_item(printitem_t *item)
  */
 static double line_for_statement(const list_t *statement)
 {
+  // immediate-mode statements live on temporary line 0, which is not part
+  // of the concatenated program starting at first_line_index.
+  if (interpreter_state.lines[0] != NULL &&
+      lst_index_of_data(interpreter_state.lines[0], statement->data) >= 0)
+    return 0.0;
+
   // get a pointer to the program from the first line
   list_t *program = interpreter_state.lines[interpreter_state.first_line_index];
   
   // get the index of this statement in that list
   int target_index = lst_index_of_data(program, statement->data);
+  if (target_index < 0)
+    return -1;
   
   // loop forward through the program until we find a line who's
   // first statement is higher than that index. That means we must
@@ -792,8 +800,9 @@ static double line_for_statement(const list_t *statement)
     // otherwise keep looking
     previous_line = i;
   }
-  // didn't find it
-  return -1;
+  // The statement is on the last non-empty line. There is no later line
+  // boundary to discover in the loop above, so use the last line we saw.
+  return (double)previous_line / 100.0;
 } /* line_for_statement */
 
 /** Curries line_for_statement to return the current line.
@@ -1319,8 +1328,47 @@ static void perform_statement(list_t *list_item)
 					
 					// if the original DO had only a group, only do the RETURN if we are at the end of this group
 					if (target_step == 0 && this_group == target_group && this_group != next_group) {
-						interpreter_state.next_statement = se->returnpoint;
+						list_t *returnpoint = se->returnpoint;
+						double caller_line = se->original_line;
+						int return_group = returnpoint ? trunc(line_for_statement(returnpoint)) : -1;
 						interpreter_state.stack = lst_remove_node_with_data(interpreter_state.stack, se);
+						free(se);
+
+						// this turned out to be surprisingly complex...
+						// if the statement after DO is the group we just returned from,
+						// the call was the last statement in its caller. So we need to 
+						// complete that caller's FOR/group instead of re-entering the target
+						if (return_group == target_group) {
+							interpreter_state.next_statement = returnpoint;
+							while (lst_length(interpreter_state.stack) > 0) {
+								stackentry_t *parent = lst_last_node(interpreter_state.stack)->data;
+								if (parent->type == FOR) {
+									int type = 0;
+									either_t *lv = variable_value(parent->index_variable, &type);
+									lv->number += parent->step;
+									if (((parent->step < 0) && (lv->number >= parent->end)) ||
+										((parent->step > 0) && (lv->number <= parent->end))) {
+										interpreter_state.next_statement = lst_next(parent->head);
+										break;
+									}
+									interpreter_state.stack = lst_remove_node_with_data(interpreter_state.stack, parent);
+									free(parent);
+									continue;
+								}
+								if (parent->type == DO) {
+									int parent_group = trunc(parent->target_line);
+									if (parent_group == trunc(caller_line) && parent_group != return_group) {
+										interpreter_state.next_statement = parent->returnpoint;
+										interpreter_state.stack = lst_remove_node_with_data(interpreter_state.stack, parent);
+										free(parent);
+									}
+									break;
+								}
+								break;
+							}
+						} else {
+							interpreter_state.next_statement = returnpoint;
+						}
 					}
 					// if it had a group and step, then only return if both changed
 					else if (target_step != 0 && this_group == target_group && this_step == target_step) {
