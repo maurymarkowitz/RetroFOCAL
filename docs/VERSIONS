@@ -3,6 +3,7 @@ RetroFOCAL version history
 
 Version 2.0.3 - 2026 December 3
 
+- ASK can now properly parse negative values
 - fix several bugs that can occur in short programs
 
 Version 2.0.2 - 26 May 2026
